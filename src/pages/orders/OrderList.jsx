@@ -1,6 +1,6 @@
 import React, { useEffect, useState, useRef } from 'react';
-import { Table, Tag, Select, Space, Button, Modal, Descriptions, message, Spin, Divider, Input } from 'antd';
-import { EyeOutlined, PrinterOutlined, FileExcelOutlined, FilePdfOutlined, QrcodeOutlined, SearchOutlined } from '@ant-design/icons';
+import { Table, Tag, Select, Space, Button, Modal, Descriptions, message, Spin, Divider, Input, Popover } from 'antd';
+import { EyeOutlined, PrinterOutlined, FileExcelOutlined, FilePdfOutlined, QrcodeOutlined, SearchOutlined, RollbackOutlined } from '@ant-design/icons';
 import api from '../../api/axios';
 import { printOrder } from '../../utils/printOrder';
 import { useLang } from '../../contexts/LangContext';
@@ -81,6 +81,8 @@ export default function OrderList() {
   const [detailLoading, setDetailLoading] = useState(false);
   const [filters, setFilters]  = useState({});
   const [orderTypeFilter, setOrderTypeFilter] = useState('');
+  const [refundTarget, setRefundTarget] = useState(null);
+  const [refundLoading, setRefundLoading] = useState(false);
 
   const load = () => api.get('/admin/orders', { params: filters }).then(r => setData(r.data.data));
   useEffect(() => { load(); }, [filters]);
@@ -100,6 +102,21 @@ export default function OrderList() {
   const updateStatus = async (id, field, val) => {
     await api.patch(`/admin/orders/${id}`, { [field]: val });
     message.success('Updated'); load();
+  };
+
+  const doRefund = async (refund_coupons) => {
+    setRefundLoading(true);
+    try {
+      const type = refundTarget.is_guest ? 'guest' : 'order';
+      await api.post(`/admin/orders/${refundTarget.id}/refund`, { type, refund_coupons });
+      message.success(refund_coupons ? 'Refunded & coupons released' : 'Amount refunded');
+      setRefundTarget(null);
+      load();
+    } catch (e) {
+      message.error(e.response?.data?.message || 'Refund failed');
+    } finally {
+      setRefundLoading(false);
+    }
   };
 
   const filtered = orderTypeFilter
@@ -133,6 +150,39 @@ export default function OrderList() {
       <Space>
         <Button icon={<EyeOutlined />} size="small" onClick={() => openDetail(r)} />
         <Button icon={<PrinterOutlined />} size="small" onClick={() => printOrder(r)} />
+        <Popover
+          trigger="click"
+          content={
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, minWidth: 220 }}>
+              <div style={{ fontWeight: 700, marginBottom: 4, color: '#333' }}>Choose Refund Type</div>
+              <Button
+                block
+                icon={<RollbackOutlined />}
+                onClick={() => { setRefundTarget(r); }}
+                style={{ textAlign: 'left' }}
+              >
+                Refund Amount Only
+              </Button>
+              <Button
+                block
+                danger
+                icon={<RollbackOutlined />}
+                onClick={() => { setRefundTarget({ ...r, _withCoupons: true }); }}
+                style={{ textAlign: 'left' }}
+              >
+                Refund Amount + Release Coupons
+              </Button>
+            </div>
+          }
+        >
+          <Button
+            icon={<RollbackOutlined />}
+            size="small"
+            danger
+            disabled={r.payment_status === 'refunded'}
+            title={r.payment_status === 'refunded' ? 'Already refunded' : 'Refund'}
+          />
+        </Popover>
       </Space>
     )},
   ];
@@ -165,6 +215,36 @@ export default function OrderList() {
         </Space>
       </div>
       <Table dataSource={filtered} columns={cols} rowKey="id" />
+      {/* Refund confirmation modal */}
+      <Modal
+        title={<span style={{ color: '#ff4d4f' }}><RollbackOutlined /> Confirm Refund</span>}
+        open={!!refundTarget}
+        onCancel={() => setRefundTarget(null)}
+        footer={null}
+        width={420}
+      >
+        {refundTarget && (
+          <div>
+            <p>Order <strong>{refundTarget.order_number}</strong> — Total: <strong>{refundTarget.total} KD</strong></p>
+            {refundTarget._withCoupons
+              ? <p style={{ color: '#ff4d4f' }}>This will refund the amount <strong>and</strong> release all assigned coupons back to available stock.</p>
+              : <p>This will mark the order as refunded and decrease sales. Coupons will <strong>not</strong> be released.</p>
+            }
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 16 }}>
+              <Button onClick={() => setRefundTarget(null)}>Cancel</Button>
+              <Button
+                danger
+                type="primary"
+                loading={refundLoading}
+                onClick={() => doRefund(!!refundTarget._withCoupons)}
+              >
+                Confirm Refund
+              </Button>
+            </div>
+          </div>
+        )}
+      </Modal>
+
       <Modal title={`Order ${selected?.order_number}`} open={!!selected} onCancel={() => setSelected(null)} footer={null} width={680}>
         {selected && (
           <Spin spinning={detailLoading}>
