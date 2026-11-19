@@ -7,7 +7,7 @@ import {
   SettingOutlined, GlobalOutlined, FileTextOutlined, LogoutOutlined,
   SafetyOutlined, UsergroupAddOutlined, PercentageOutlined,
   AppstoreOutlined, PictureOutlined, BellOutlined, SearchOutlined,
-  NotificationOutlined, LayoutOutlined, BarChartOutlined,
+  NotificationOutlined, LayoutOutlined, BarChartOutlined, BankOutlined,
 } from '@ant-design/icons';
 import { useAuth } from '../contexts/AuthContext';
 import { useLang } from '../contexts/LangContext';
@@ -53,6 +53,7 @@ export default function AdminLayout() {
       { key: '/guest-orders', icon: <UsergroupAddOutlined />, label: t('guestOrders') },
       { key: '/reports', icon: <BarChartOutlined />, label: 'Reports' },
       { key: '/ui-report', icon: <PictureOutlined />, label: 'UI Report' },
+      { key: '/finance', icon: <BankOutlined />, label: 'Finance' },
     ]},
     { key: 'scanner-section', label: t('mobile'), type: 'group', children: [
       { key: '/qr-scanner', icon: <QrcodeOutlined />, label: t('qrScanner') },
