@@ -5,6 +5,7 @@ import api from '../../api/axios';
 import dayjs from 'dayjs';
 import BilingualField from '../../components/BilingualField';
 import { useLang } from '../../contexts/LangContext';
+import CouponVariantsModal from './CouponVariantsModal';
 
 const BASE = import.meta.env.VITE_API_URL?.replace('/api/v1', '') || '';
 
@@ -28,6 +29,10 @@ export default function CouponList() {
   const [qrLoading, setQrLoading] = useState(false);
   const [qrSearch, setQrSearch] = useState('');
   const [qrDateRange, setQrDateRange] = useState(null);
+  const [qrVariantId, setQrVariantId] = useState(null);   // which option's QR codes are shown/uploaded
+
+  // Options (variants) manager
+  const [varCouponId, setVarCouponId] = useState(null);
 
   // Bulk upload
   const [bulkUploading, setBulkUploading] = useState(false);
@@ -83,16 +88,16 @@ export default function CouponList() {
       .finally(() => setHistLoading(false));
   };
 
-  const load = () => api.get('/coupons').then(r => setData(r.data.data));
+  const load = () => api.get('/coupons', { params: { all_variants: 1 } }).then(r => setData(r.data.data));
   useEffect(() => {
     load();
     api.get('/vendors').then(r => setVendors(r.data.data));
     api.get('/coupon-categories').then(r => setCouponCategories(r.data.data)).catch(() => {});
   }, []);
 
-  const loadQrCodes = (couponId) => {
+  const loadQrCodes = (couponId, variantId = qrVariantId) => {
     setQrLoading(true);
-    return api.get(`/coupons/${couponId}/qr-codes`)
+    return api.get(`/coupons/${couponId}/qr-codes`, { params: variantId ? { variant_id: variantId } : {} })
       .then(r => { setQrItems(r.data.data); setQrSummary(r.data.summary); })
       .catch(e => message.error(e.response?.data?.message || 'Error'))
       .finally(() => setQrLoading(false));
@@ -103,13 +108,18 @@ export default function CouponList() {
     setQrUploadFiles([]);
     setQrSearch('');
     setQrDateRange(null);
+    // Coupons with options: QR codes are managed per option — start on the first.
+    const firstVariant = coupon.variants?.[0]?.id || null;
+    setQrVariantId(firstVariant);
     setQrOpen(true);
-    loadQrCodes(coupon.id);
+    loadQrCodes(coupon.id, firstVariant);
   };
 
   const uploadQrCodes = async () => {
     if (qrUploadFiles.length === 0) return message.warning('Select at least one QR image');
+    if (qrCoupon.variants?.length > 0 && !qrVariantId) return message.warning('Choose an option first');
     const fd = new FormData();
+    if (qrVariantId) fd.append('variant_id', qrVariantId);
     qrUploadFiles.forEach(f => { if (f.originFileObj) fd.append('qr_codes', f.originFileObj); });
     setQrLoading(true);
     try {
@@ -117,6 +127,7 @@ export default function CouponList() {
       message.success(t('save'));
       setQrUploadFiles([]);
       await loadQrCodes(qrCoupon.id);
+      load(); // refresh stock counts shown elsewhere
     } catch (e) {
       message.error(e.response?.data?.message || 'Error');
     } finally {
@@ -167,9 +178,13 @@ export default function CouponList() {
     { title: 'Category', dataIndex: 'category', render: c => c ? <Tag>{c === 'birthday' ? 'Birthday' : c === 'mothers_day' ? "Mother's Day" : c}</Tag> : '—' },
     { title: t('status'), dataIndex: 'status', render: s => <Tag color={s === 'active' ? 'green' : s === 'expired' ? 'red' : 'orange'}>{s}</Tag> },
     { title: 'Best Seller', dataIndex: 'featured', render: v => <Tag color={v ? 'gold' : 'default'}>{v ? t('yes') : t('no')}</Tag> },
+    { title: 'Recently Added', dataIndex: 'recently_added', render: v => <Tag color={v ? 'blue' : 'default'}>{v ? t('yes') : t('no')}</Tag> },
     {
       title: t('actions'), render: (_, r) => (
         <Space>
+          <Button size="small" onClick={() => setVarCouponId(r.id)}>
+            Options{r.variants?.length ? ` (${r.variants.length})` : ''}
+          </Button>
           <Button icon={<QrcodeOutlined />} size="small" onClick={() => openQrModal(r)}>{t('qrCodes')}</Button>
           <Button icon={<EditOutlined />} size="small" onClick={() => {
             setEditing(r);
@@ -325,9 +340,20 @@ export default function CouponList() {
             <Form.Item name="featured_home" label="Featured on Home Page" valuePropName="checked">
               <Switch />
             </Form.Item>
+            <Form.Item name="recently_added" label="Recently Added (home row)" valuePropName="checked">
+              <Switch />
+            </Form.Item>
           </Space>
         </Form>
       </Modal>
+
+      {/* Options (variants) manager — reads the live coupon row so counts stay fresh */}
+      <CouponVariantsModal
+        coupon={data.find(c => c.id === varCouponId)}
+        open={varCouponId !== null}
+        onClose={() => setVarCouponId(null)}
+        onChanged={load}
+      />
 
       {/* QR Codes management modal */}
       <Modal
@@ -339,10 +365,28 @@ export default function CouponList() {
       >
         {qrCoupon && (
           <>
+            {qrCoupon.variants?.length > 0 && (
+              <div style={{ marginBottom: 12 }}>
+                <div style={{ fontWeight: 600, marginBottom: 4 }}>Option</div>
+                <Select
+                  style={{ width: 320 }}
+                  value={qrVariantId}
+                  onChange={(v) => { setQrVariantId(v); setQrUploadFiles([]); loadQrCodes(qrCoupon.id, v); }}
+                  options={qrCoupon.variants.map(v => ({ value: v.id, label: `${v.name} — ${v.price} KD` }))}
+                />
+              </div>
+            )}
             <div style={{ marginBottom: 12, color: '#666', fontSize: 13 }}>
-              Coupon quantity: <b>{qrCoupon.coupon_count}</b>.
-              {' '}Upload one QR code image per unit (e.g. {qrCoupon.coupon_count} images for a quantity of {qrCoupon.coupon_count}).
-              Each purchase is assigned the next unused QR code, in upload order.
+              {(() => {
+                const qty = qrCoupon.variants?.length > 0
+                  ? (qrCoupon.variants.find(v => v.id === qrVariantId)?.coupon_count ?? 0)
+                  : qrCoupon.coupon_count;
+                return <>
+                  {qrCoupon.variants?.length > 0 ? 'Option quantity' : 'Coupon quantity'}: <b>{qty}</b>.
+                  {' '}Upload one QR code image per unit (e.g. {qty} images for a quantity of {qty}).
+                  Each purchase is assigned the next unused QR code, in upload order.
+                </>;
+              })()}
             </div>
 
             {qrSummary && (
